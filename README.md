@@ -1,42 +1,54 @@
-### REFrameWork Template ###
-**Robotic Enterprise Framework**
+# Leave Requests Robot
 
-* Built on top of *Transactional Business Process* template
-* Uses *State Machine* layout for the phases of automation project
-* Offers high level logging, exception handling and recovery
-* Keeps external settings in the *Data/Config.json* file; the transaction queue is selected on *Get Transaction Item* and recorded as a resource
-* Pulls credentials from Orchestrator assets
-* Gets transaction data from Orchestrator queue and updates back status
-* Takes screenshots in case of system exceptions
+A UiPath robot built on the Robotic Enterprise Framework (REFramework). It decides each employee leave request, records every result as soon as it is known, and emails HR one summary per run.
 
+## Business rules
 
-### How It Works ###
+| Condition | Status | NewBalance |
+|---|---|---|
+| `Days` is missing or not a number | Needs fixing: Days is missing | empty |
+| `Days` is 0 or less | Needs fixing: Days must be greater than 0 | empty |
+| `Days` is more than `Balance` | Rejected: not enough balance | unchanged |
+| Otherwise | Approved | `Balance - Days` |
 
-1. **INITIALIZE PROCESS**
- + ./Framework/*InitAllSettings* - Load configuration data (settings and constants) from the Data/Config.json file
- + ./Framework/*InitiAllApplications* - Open and login to applications used throughout the process
+## How it works
 
-2. **GET TRANSACTION DATA**
- + ./Framework/*GetTransactionData* - Fetches transactions from the Orchestrator queue selected on *Get Transaction Item* or any other configured data source
+1. **Initialization:** reads `Data\Config.json`, copies the input workbook to the results workbook and reads the requests once.
+2. **Get Transaction Data:** takes one row per transaction and returns `Nothing` after the last row.
+3. **Process:** decides the request and writes the result.
+4. **End Process:** emails the results workbook with the number of requests per status.
 
-3. **PROCESS TRANSACTION**
- + *Process* - Process trasaction and invoke other workflows related to the process being automated 
- + ./Framework/*SetTransactionStatus* - Updates the status of the processed transaction (Orchestrator transactions by default): Success, Business Rule Exception or System Exception
+## Error handling
 
-4. **END PROCESS**
- + ./Framework/*CloseAllApplications* - Logs out and closes applications used throughout the process
+- **Business exception** (wrong form): recorded as Needs fixing, not retried.
+- **System exception** (unplanned error): retried once. If the retry fails, the request is marked Failed.
+- **Two failed requests in a row:** the run stops and ends as failed.
+- **Email cannot be sent:** the error is logged and the run ends as failed.
 
+## Project structure
 
-### For New Project ###
+| Path | Purpose |
+|---|---|
+| `Main.xaml` | REFramework state machine |
+| `Framework\` | REFramework workflows |
+| `Workflows\DecideLeaveRequest.xaml` | Applies the business rules to one request |
+| `Workflows\RecordResult.xaml` | Writes Status and NewBalance to the results workbook |
+| `Workflows\SendSummaryEmail.xaml` | Counts the statuses and sends the summary email |
+| `Data\Config.json` | File paths, email settings and retry limits |
+| `Data\LeaveRequests.xlsx` | Input, sheet `Requests` |
+| `Data\LeaveResults.xlsx` | Output, created by the robot |
 
-1. Check the Data/Config.json file and add/customize any required settings and constants
-2. Implement InitAllApplications.xaml and CloseAllApplications.xaml workflows, reading any values they need from the Config dictionary
-3. Implement GetTransactionData.xaml and SetTransactionStatus.xaml according to the transaction type being used (Orchestrator queues by default)
-4. Implement Process.xaml workflow and invoke other workflows related to the process being automated
+## Setup
 
+1. Open the project in UiPath Studio and restore the packages.
+2. Connect Studio to Orchestrator.
+3. Create a credential asset named `Email_Credential` in the `Shared` folder. Use the sender's email address as the username. For Gmail, use an app password.
+4. In `Data\Config.json`, set `HR_Email` to the recipient's address.
 
-### For Coding Agents ###
+No passwords are stored in the project.
 
-The guide for coding agents (Claude Code, Codex, Cursor and others) is `Framework/AGENTS.md`, with an
-identical `Framework/CLAUDE.md`. It is kept there because Studio replaces the project-root
-`AGENTS.md` and `CLAUDE.md` with its own generic files when it creates a project.
+## Run
+
+Close the results workbook, then run `Main.xaml`.
+
+With the supplied 12 requests, the expected result is **7 Approved, 3 Rejected, 2 Needs fixing, 0 Failed**.
